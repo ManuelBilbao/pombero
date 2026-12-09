@@ -92,7 +92,7 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
                     // has more than one workspace.
                     if let group = viewModel.workspaceGroup {
                         WorkspaceSidebarView(
-                            group: group,
+                            chrome: group.chrome(for: ObjectIdentifier(viewModel)),
                             backgroundColor: ghostty.config.backgroundColor,
                             onNewWorkspace: { delegate?.requestNewWorkspace() },
                             onCloseWorkspace: { delegate?.requestCloseWorkspace($0) })
@@ -103,13 +103,13 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
                         // right of the sidebar, instead of in the native tab bar.
                         if let group = viewModel.workspaceGroup {
                             WorkspaceTabStripView(
-                                group: group,
+                                chrome: group.chrome(for: ObjectIdentifier(viewModel)),
                                 hostID: ObjectIdentifier(viewModel),
                                 backgroundColor: ghostty.config.backgroundColor,
                                 onNewTab: { delegate?.requestNewTab() },
                                 onSelectTab: { controller in
-                                    guard !controller.windowIsClosing,
-                                          let window = controller.window, window.isVisible else { return }
+                                    guard controller.workspaceGroup?.isShown(controller) ?? false,
+                                          let window = controller.window else { return }
                                     window.makeKeyAndOrderFront(nil)
                                 },
                                 onCloseTab: { delegate?.requestCloseTab($0) })

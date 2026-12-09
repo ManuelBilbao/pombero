@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The tabs of the visible workspace, drawn inside the window next to the
@@ -6,7 +7,11 @@ import SwiftUI
 /// is hidden (it can only span the full window width, above the sidebar)
 /// and this strip takes its place at the top of the terminal column.
 struct WorkspaceTabStripView: View {
-    @ObservedObject var group: TerminalWorkspaceGroup
+    /// The window's workspaces, through this tab window's chrome model so
+    /// the strip only follows them while its window is on screen.
+    @ObservedObject var chrome: WorkspaceChrome
+
+    private var group: TerminalWorkspaceGroup { chrome.group }
 
     /// The controller of the window this strip is drawn in. Every tab window
     /// has its own strip, and only the one that started a rename edits it.
@@ -41,6 +46,7 @@ struct WorkspaceTabStripView: View {
                                 let tabID = ObjectIdentifier(tab.controller)
                                 TabStripItem(
                                     window: tab.window,
+                                    followsTitle: chrome.isActive,
                                     isSelected: tabID == group.selectedTabID,
                                     isRenaming: group.tabRename == .init(tab: tabID, host: hostID),
                                     renameText: tab.controller.titleOverride ?? tab.window.title,
@@ -211,6 +217,12 @@ private struct TabReorderDelegate: DropDelegate {
 /// and dragging it reorders the strip.
 private struct TabStripItem: View {
     let window: NSWindow
+
+    /// Whether the title follows the window's. Off while the strip's
+    /// window is not on screen: terminals retitle often, and every strip
+    /// following every title would lay out windows nobody sees.
+    let followsTitle: Bool
+
     let isSelected: Bool
     let isRenaming: Bool
 
@@ -283,13 +295,18 @@ private struct TabStripItem: View {
             closeButton
                 .padding(.trailing, 4)
         }
-        .onReceive(window.publisher(for: \.title, options: [.initial, .new])) { title = $0 }
+        .onReceive(titles) { title = $0 }
         .accessibilityElement(children: isRenaming ? .contain : .combine)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { onSelect() }
         .accessibilityAction(named: "Rename Tab") { onRename() }
         .accessibilityAction(named: "Close Tab") { onClose() }
+    }
+
+    private var titles: AnyPublisher<String, Never> {
+        guard followsTitle else { return Empty().eraseToAnyPublisher() }
+        return window.publisher(for: \.title, options: [.initial, .new]).eraseToAnyPublisher()
     }
 
     private var closeButton: some View {

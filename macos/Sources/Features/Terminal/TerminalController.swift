@@ -1444,6 +1444,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
     }
 
+    override func windowDidChangeOcclusionState(_ notification: Notification) {
+        super.windowDidChangeOcclusionState(notification)
+
+        // A tab that comes on screen without becoming key (the app is
+        // inactive, or AppKit selected it after a close) still takes over
+        // the workspace sidebar and tab strip, see `WorkspaceChrome`.
+        if let window, window.occlusionState.contains(.visible), !windowIsClosing {
+            workspaceGroup?.syncVisibleTabs(from: window)
+        }
+    }
+
     override func windowDidBecomeKey(_ notification: Notification) {
         super.windowDidBecomeKey(notification)
         self.relabelTabs()

@@ -176,10 +176,18 @@ final class TerminalWorkspaceGroup: ObservableObject {
     /// not be driven or observed.
     var stripTabs: [(controller: TerminalController, window: NSWindow)] {
         visibleTabs.compactMap { weak in
-            guard let controller = weak.value, !controller.windowIsClosing,
-                  let window = controller.window, window.isVisible else { return nil }
+            guard let controller = weak.value, isShown(controller),
+                  let window = controller.window else { return nil }
             return (controller, window)
         }
+    }
+
+    /// Whether a tab is an open tab of the visible workspace. Its window is
+    /// not necessarily on screen (`isVisible`): a revealed workspace's tabs
+    /// join the tab group as background tabs and AppKit orders each one in
+    /// when it is first selected, see `reveal`.
+    func isShown(_ controller: TerminalController) -> Bool {
+        !controller.windowIsClosing && controller.window != nil && selected.contains(controller)
     }
 
     /// Like the native tab bar, the strip is hidden for a lone tab.
@@ -246,6 +254,7 @@ final class TerminalWorkspaceGroup: ObservableObject {
         guard let workspace = workspace(containing: controller) else { return }
         workspace.remove(controller)
         workspace.prune()
+        chromes[ObjectIdentifier(controller)] = nil
         if controller.workspaceGroup === self {
             controller.workspaceGroup = nil
         }
@@ -394,7 +403,27 @@ final class TerminalWorkspaceGroup: ObservableObject {
             selectedTabID = selectedID
         }
 
+        for (host, chrome) in chromes {
+            chrome.setActive(host == selectedTabID)
+        }
+
         syncNativeTabBar(anchor)
+    }
+
+    // MARK: Chrome
+
+    /// The chrome model of each tab window that drew the sidebar or strip,
+    /// by its controller.
+    private var chromes: [ObjectIdentifier: WorkspaceChrome] = [:]
+
+    /// The model the sidebar and tab strip of the tab window whose
+    /// controller is `host` observe instead of the group, see
+    /// `WorkspaceChrome`.
+    func chrome(for host: ObjectIdentifier) -> WorkspaceChrome {
+        if let chrome = chromes[host] { return chrome }
+        let chrome = WorkspaceChrome(group: self, isActive: host == selectedTabID)
+        chromes[host] = chrome
+        return chrome
     }
 
     /// Move a tab of the visible workspace to the position of another one,
@@ -521,21 +550,23 @@ final class TerminalWorkspaceGroup: ObservableObject {
         let controllers = workspace.controllers
         guard let first = controllers.first else { return }
 
+        // Windows join the tab group as background tabs without being
+        // ordered in. Ordering one in selects it, and every selection makes
+        // AppKit lay out the window and move the tab bar into it, which
+        // made switching a workspace with many tabs take seconds. AppKit
+        // orders a background tab in when it is first selected; until then
+        // its isVisible is false, so the tab strip goes by workspace
+        // membership (`isShown`), not visibility.
         var previous: NSWindow? = anchor?.isVisible == true ? anchor : nil
         for controller in controllers {
             guard let window = controller.window else { continue }
             if let frame { window.setFrame(frame, display: false) }
-            if let previous, window.tabbingMode != .disallowed {
-                // Join the tab group right after the previous one.
-                previous.addTabbedWindowSafely(window, ordered: .above)
+            if let previous, window.tabbingMode != .disallowed,
+               previous.addTabbedWindowSafely(window, ordered: .above) {
+                // Joined the tab group right after the previous one.
+            } else {
+                window.orderFront(nil)
             }
-            // A window that joins a tab group while ordered out stays
-            // invisible (isVisible is false) as a background tab until it
-            // is selected, and everything that tells hidden workspaces from
-            // the visible one, the tab strip included, would skip it.
-            // Ordering it front selects it once; the target is selected
-            // last, below.
-            window.orderFront(nil)
             previous = window
         }
 
@@ -563,6 +594,44 @@ final class TerminalWorkspaceGroup: ObservableObject {
             window.tabGroup?.removeWindow(window)
             window.orderOut(nil)
         }
+    }
+}
+
+/// What the sidebar and tab strip of one tab window observe.
+///
+/// Every tab window, in every workspace, draws its own sidebar and strip,
+/// but only one window of a group is on screen: the selected tab of the
+/// visible workspace. AppKit lays out ordered-out windows too, so when
+/// every window observed the group directly, each change (a workspace
+/// switch makes several) laid out the chrome of every tab of the window.
+/// This passes the group's changes on only while its window is the one on
+/// screen. An inactive window's chrome goes stale and catches up when the
+/// window becomes active.
+final class WorkspaceChrome: ObservableObject {
+    let group: TerminalWorkspaceGroup
+
+    /// Whether this window is the one of its group on screen. Set by the
+    /// group whenever its selected tab changes.
+    private(set) var isActive: Bool
+
+    private var groupChanges: AnyCancellable?
+
+    fileprivate init(group: TerminalWorkspaceGroup, isActive: Bool) {
+        self.group = group
+        self.isActive = isActive
+        groupChanges = group.objectWillChange.sink { [weak self] _ in
+            guard let self, self.isActive else { return }
+            self.objectWillChange.send()
+        }
+    }
+
+    /// Both directions redraw once: becoming active catches up with the
+    /// group, and going inactive stops the strip from following its tabs'
+    /// titles (see `TabStripItem`).
+    fileprivate func setActive(_ active: Bool) {
+        guard active != isActive else { return }
+        isActive = active
+        objectWillChange.send()
     }
 }
 

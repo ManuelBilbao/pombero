@@ -7,7 +7,11 @@ import UniformTypeIdentifiers
 /// place it unconditionally. With more than one workspace it is either the
 /// full list or, when collapsed, a narrow rail of numbered buttons.
 struct WorkspaceSidebarView: View {
-    @ObservedObject var group: TerminalWorkspaceGroup
+    /// The window's workspaces, through this tab window's chrome model so
+    /// the sidebar only follows them while its window is on screen.
+    @ObservedObject var chrome: WorkspaceChrome
+
+    private var group: TerminalWorkspaceGroup { chrome.group }
 
     /// The terminal background color. The sidebar tints it slightly so it
     /// reads as chrome rather than as part of the terminal.
@@ -46,7 +50,7 @@ struct WorkspaceSidebarView: View {
                     Divider()
                 } else {
                     list
-                    SidebarResizeHandle(group: group)
+                    SidebarResizeHandle(chrome: chrome)
                 }
             }
             .frame(width: group.isSidebarCollapsed ? Self.collapsedWidth : group.sidebarWidth)
@@ -206,7 +210,9 @@ private struct WorkspaceReorderDelegate: DropDelegate {
 /// The sidebar's trailing edge: a hairline with a wider invisible grab area
 /// that resizes the sidebar when dragged, like a split divider.
 private struct SidebarResizeHandle: View {
-    @ObservedObject var group: TerminalWorkspaceGroup
+    @ObservedObject var chrome: WorkspaceChrome
+
+    private var group: TerminalWorkspaceGroup { chrome.group }
 
     /// The width when the drag started, so the drag is applied as an offset.
     @State private var dragStartWidth: CGFloat?
